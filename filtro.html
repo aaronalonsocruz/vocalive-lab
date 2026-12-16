@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vocalive AI — filtro continuo</title><style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f4f5f8;color:#20232a;margin:0;padding:22px}main{max-width:680px;margin:auto}h1{font-size:28px;margin-bottom:6px}p{line-height:1.5;color:#525866}section{background:white;padding:18px;border:1px solid #dddfe5;border-radius:14px;margin:12px 0}label{display:block;font-weight:600;margin:12px 0}input{width:100%;font-size:15px}button{font:inherit;font-weight:600;padding:14px;border:0;border-radius:9px;background:#263d9e;color:white;margin-top:18px;width:100%}button:disabled{opacity:.45}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#161b27;color:#e2e9ff;border-radius:10px;padding:16px;font:13px ui-monospace,monospace;min-height:100px}</style></head><body><main><h1>Vocalive AI</h1><p>Laboratorio de filtro continuo · Paso 41.10</p><section><label for="ref">Referencia del filtro (Python)</label><input id="ref" type="file" accept=".json,application/json"><p>Selecciona referencia_filtro.json. Solo se utiliza la señal sintética de prueba. No se necesita ningún modelo ONNX, micrófono ni conexión a servicios externos. Los datos permanecen en el navegador.</p><button id="run">Validar filtro</button></section><pre id="log" aria-live="polite">Listo.</pre></main><script>
+'use strict';
+function filtrar(audio,sos,block){
+ const state=sos.map(()=>[0,0]); const out=new Float64Array(audio.length);
+ for(let start=0;start<audio.length;start+=block){
+  const end=Math.min(start+block,audio.length);
+  for(let i=start;i<end;i++){
+   let x=audio[i];
+   for(let j=0;j<sos.length;j++){
+    const [b0,b1,b2,a0,a1,a2]=sos[j];
+    const y=(b0/a0)*x+state[j][0];
+    state[j][0]=(b1/a0)*x-(a1/a0)*y+state[j][1];
+    state[j][1]=(b2/a0)*x-(a2/a0)*y;
+    x=y;
+   }
+   out[i]=x;
+  }
+ }
+ return out;
+}
+function metricas(a,b){let sum=0,base=0,max=0,finite=true;for(let i=0;i<a.length;i++){const d=a[i]-b[i];sum+=d*d;base+=a[i]*a[i];max=Math.max(max,Math.abs(d));finite=finite&&Number.isFinite(b[i]);}return {error:100*Math.sqrt(sum)/Math.max(Math.sqrt(base),1e-12),max,finite};}
+function comprobar(r){
+ if(r.sr!==16000||!Array.isArray(r.audio)||!Array.isArray(r.filtrado)||!Array.isArray(r.sos)||r.audio.length!==r.filtrado.length||!r.audio.length||r.audio.length>160000||!r.sos.length||r.sos.length>20||!r.sos.every(s=>Array.isArray(s)&&s.length===6&&s.every(Number.isFinite)&&s[3]!==0)||!r.audio.every(Number.isFinite)||!r.filtrado.every(Number.isFinite))throw Error('Referencia inválida o incompatible.');
+ const lines=['VALIDACION DEL FILTRO CONTINUO','Frecuencia: '+r.sr+' Hz','Muestras: '+r.audio.length,'Secciones SOS: '+r.sos.length];
+ const full=filtrar(r.audio,r.sos,r.audio.length);let pass=true;
+ for(const ms of [100,250,500]){
+  const t=performance.now();const y=filtrar(r.audio,r.sos,Math.round(r.sr*ms/1000));const elapsed=performance.now()-t;
+  const m=metricas(r.filtrado,y),c=metricas(full,y);const ok=m.finite&&m.error<0.0001&&c.error<0.0001;pass=pass&&ok;
+  lines.push('',`BLOQUE: ${ms} ms`,`Error vs Python: ${m.error.toExponential(6)} %`,`Error vs JS continuo: ${c.error.toExponential(6)} %`,`Error maximo absoluto: ${m.max.toExponential(6)}`,`Salida valida: ${m.finite}`,`Tiempo total (toda la señal): ${elapsed.toFixed(2)} ms`,ok?'RESULTADO: OK':'RESULTADO: REVISAR');
+ }
+ lines.push('',pass?'VALIDACION COMPLETADA: OK':'VALIDACION COMPLETADA: REVISAR','No valida el generador, el microfono ni la latencia final.');return lines.join('\n');
+}
+const $=id=>document.getElementById(id);$('run').onclick=async()=>{const b=$('run');b.disabled=true;try{const f=$('ref').files[0];if(!f)throw Error('Selecciona referencia_filtro.json.');$('log').textContent='Validando...';$('log').textContent=comprobar(JSON.parse(await f.text()));}catch(e){$('log').textContent='ERROR: '+e.message;}finally{b.disabled=false;}};
+</script></body></html>
